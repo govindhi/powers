@@ -2,237 +2,172 @@
 
 ## Overview
 
-This guide provides step-by-step instructions for adding AgentCore Memory to a Strands agent. Memory enables conversation persistence and long-term knowledge retention across sessions.
+AgentCore Memory is a fully managed service that gives AI agents the ability to remember past interactions for context-aware, personalized conversations. It handles both short-term context (within a session) and long-term knowledge retention (across sessions) without complex infrastructure.
 
 ## Prerequisites
 
-- Existing Strands agent deployed or ready to deploy
-- `bedrock-agentcore-starter-toolkit` installed
+- AgentCore CLI installed: `npm install -g @aws/agentcore`
+- `bedrock-agentcore` Python SDK installed
 - AWS credentials configured
 
-## Step 1: Install Required Package
+## Memory Types
+
+### Short-Term Memory (STM)
+- Captures turn-by-turn interactions within a single session
+- Automatic expiry based on retention policy (up to 365 days)
+- Example: User asks "What's the weather in Seattle?" then "What about tomorrow?" — agent understands "tomorrow" refers to Seattle weather
+
+### Long-Term Memory (LTM)
+- Automatically extracts and stores key insights across multiple sessions
+- Includes user preferences, important facts, and session summaries
+- Example: Customer mentions they prefer window seats — agent remembers this in future booking sessions
+
+## Adding Memory to Your Project
+
+### Option A: Using the CLI (Recommended)
 
 ```bash
-pip install 'bedrock-agentcore[strands-agents]'
+# Add memory interactively
+agentcore add
+
+# Or non-interactively with flags
+agentcore add memory \
+  --name SharedMemory \
+  --strategies SEMANTIC,SUMMARIZATION \
+  --expiry 30
+
+# Then deploy to provision the resource
+agentcore deploy -y
 ```
 
-Add to `pyproject.toml` or `requirements.txt`:
+**`agentcore add memory` flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--name <name>` | Memory name |
+| `--description <desc>` | Description |
+| `--strategies <types>` | Comma-separated: `SEMANTIC`, `SUMMARIZATION`, `USER_PREFERENCE`, `CUSTOM` |
+| `--expiry <days>` | Event expiry in days (default: 30) |
+| `--json` | JSON output |
+
+This updates `agentcore/agentcore.json` with the memory configuration.
+
+You can also add memory during project creation:
+```bash
+agentcore create --name MyProject --memory shortTerm --defaults
+agentcore create --name MyProject --memory longAndShortTerm --defaults
 ```
-bedrock-agentcore[strands-agents]
-```
 
-## Step 2: Create Memory Resource
-
-**IMPORTANT**: Memory creation is a ONE-TIME setup, done separately from your agent code.
-
-### Option A: Using CLI (Recommended)
+### Option B: Using the Python SDK
 
 ```bash
-# Create basic memory (STM only)
-agentcore memory create my_agent_memory \
-    --description "Memory for my agent" \
-    --region us-west-2 \
-    --wait
+pip install bedrock-agentcore
+```
 
-# Create with LTM strategies (advanced)
-agentcore memory create my_agent_memory \
-    --description "Memory with long-term strategies" \
-    --strategies '[
+**Create basic memory (STM only):**
+```python
+from bedrock_agentcore.memory import MemoryClient
+
+client = MemoryClient(region_name="us-east-1")
+basic_memory = client.create_memory(
+    name="MyAgentMemory",
+    description="Memory for my agent"
+)
+memory_id = basic_memory.get('id')
+print(f"Created memory with ID: {memory_id}")
+```
+
+**Create memory with LTM strategies:**
+```python
+from bedrock_agentcore.memory import MemoryClient
+
+client = MemoryClient(region_name="us-east-1")
+comprehensive_memory = client.create_memory_and_wait(
+    name="ComprehensiveAgentMemory",
+    description="Full-featured memory with all built-in strategies",
+    strategies=[
         {
             "summaryMemoryStrategy": {
                 "name": "SessionSummarizer",
-                "namespaces": ["/summaries/{actorId}/{sessionId}"]
+                "namespaces": ["/summaries/{actorId}/{sessionId}/"]
             }
         },
         {
             "userPreferenceMemoryStrategy": {
                 "name": "PreferenceLearner",
-                "namespaces": ["/preferences/{actorId}"]
+                "namespaces": ["/preferences/{actorId}/"]
             }
         },
         {
             "semanticMemoryStrategy": {
                 "name": "FactExtractor",
-                "namespaces": ["/facts/{actorId}"]
+                "namespaces": ["/facts/{actorId}/"]
             }
         }
-    ]' \
-    --region us-west-2 \
-    --wait
-```
-
-### Option B: Using Python (for scripts)
-
-```python
-from bedrock_agentcore.memory import MemoryClient
-
-client = MemoryClient(region_name="us-west-2")
-
-# Basic memory
-basic_memory = client.create_memory(
-    name="MyAgentMemory",
-    description="Memory for my agent"
+    ]
 )
-
-memory_id = basic_memory.get('id')
-print(f"Created memory with ID: {memory_id}")
+memory_id = comprehensive_memory.get('id')
 ```
 
-**Save the memory ID** - you'll need it for your agent configuration.
+## Integrating Memory with Strands Agents
 
-## Step 3: Update Agent Code
+### Install Dependencies
 
-Add memory imports and configuration to your agent:
+```bash
+pip install bedrock-agentcore strands-agents
+```
+
+### Short-Term Memory Example
 
 ```python
-import os
 from datetime import datetime
 from strands import Agent
-from bedrock_agentcore import BedrockAgentCoreApp
+from bedrock_agentcore.memory import MemoryClient
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
 from bedrock_agentcore.memory.integrations.strands.session_manager import AgentCoreMemorySessionManager
 
-app = BedrockAgentCoreApp()
+# Create memory (one-time setup)
+client = MemoryClient(region_name="us-east-1")
+basic_memory = client.create_memory(
+    name="BasicTestMemory",
+    description="Basic memory for testing"
+)
 
-@app.entrypoint
-def invoke(payload):
-    # Memory configuration
-    memory_id = "your-memory-id-here"  # From Step 2
-    
-    # Get session and actor IDs from payload or generate defaults
-    session_id = payload.get("session_id", f"session_{datetime.now().strftime('%Y%m%d%H%M%S')}")
-    actor_id = payload.get("actor_id", "default_user")
-    
-    # Create AgentCore Memory session manager
-    agentcore_memory_config = AgentCoreMemoryConfig(
-        memory_id=memory_id,
-        session_id=session_id,
-        actor_id=actor_id
-    )
-    
-    session_manager = AgentCoreMemorySessionManager(
-        agentcore_memory_config=agentcore_memory_config,
-        region_name="us-west-2"
-    )
-    
-    # Create agent with memory
-    agent = Agent(
-        system_prompt="You are a helpful assistant.",
-        session_manager=session_manager
-    )
-    
-    # Process the user prompt
-    prompt = payload.get("prompt", "Hello")
-    response = agent(prompt)
-    
-    return {
-        "response": response,
-        "session_id": session_id,
-        "actor_id": actor_id
-    }
+MEM_ID = basic_memory.get('id')
+ACTOR_ID = "user_123"
+SESSION_ID = "session_abc"
 
-if __name__ == "__main__":
-    app.run()
+# Configure memory
+config = AgentCoreMemoryConfig(
+    memory_id=MEM_ID,
+    session_id=SESSION_ID,
+    actor_id=ACTOR_ID
+)
+
+# Create session manager
+session_manager = AgentCoreMemorySessionManager(
+    agentcore_memory_config=config,
+    region_name="us-east-1"
+)
+
+# Create agent with memory
+agent = Agent(
+    system_prompt="You are a helpful assistant. Use what you know about the user.",
+    session_manager=session_manager,
+)
+
+agent("I like sushi with tuna")
+agent("I like pizza")
+agent("What should I buy for lunch today?")
+# Agent suggests options based on remembered preferences
 ```
 
-## Step 4: Configure Environment Variables (Optional)
-
-Create `.env` file:
-```bash
-AGENTCORE_MEMORY_ID=your-memory-id-here
-AWS_REGION=us-west-2
-```
-
-Then use in code:
-```python
-memory_id = os.environ.get("AGENTCORE_MEMORY_ID", "fallback-memory-id")
-```
-
-## Step 5: Update AgentCore Configuration
-
-Edit `.bedrock_agentcore.yaml`:
-
-```yaml
-agents:
-  YourAgent:
-    memory:
-      mode: STM_ONLY  # or STM_AND_LTM for long-term memory
-      memory_id: your-memory-id-here
-      memory_name: MyAgentMemory
-      event_expiry_days: 30
-```
-
-**CRITICAL DEPLOYMENT NOTE:**
-- If deploying a NEW agent with memory, start with `mode: NO_MEMORY` first
-- Deploy and test the agent successfully
-- Then update to `mode: STM_ONLY` or `mode: STM_AND_LTM`
-- Redeploy the agent
-
-This ensures the agent works before adding memory complexity.
-
-## Step 6: Deploy Agent
-
-```bash
-agentcore launch
-```
-
-## Step 7: Test Memory Functionality
-
-Test conversation persistence:
-
-```bash
-# First message
-agentcore invoke '{
-    "prompt": "My name is Alice and I like pizza",
-    "session_id": "test_session_001",
-    "actor_id": "alice"
-}'
-
-# Second message - agent should remember
-agentcore invoke '{
-    "prompt": "What is my name and what do I like?",
-    "session_id": "test_session_001",
-    "actor_id": "alice"
-}'
-```
-
-## Memory Management Commands
-
-### List all memories
-```bash
-agentcore memory list --region us-west-2
-```
-
-### Get memory detailsd
-```bash
-agentcore memory get your-memory-id --region us-west-2
-```
-
-### Check memory status
-```bash
-agentcore memory status your-memory-id --region us-west-2
-```
-
-### Delete memory (WARNING: Permanent)
-```bash
-agentcore memory delete your-memory-id --region us-west-2 --wait
-```
-
-## Memory Configuration Options
-
-### AgentCoreMemoryConfig Parameters
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `memory_id` | str | Yes | ID of the memory resource |
-| `session_id` | str | Yes | Unique session identifier |
-| `actor_id` | str | Yes | Unique user/actor identifier |
-| `retrieval_config` | Dict | No | Configuration for LTM retrieval |
-
-### RetrievalConfig (for LTM)
+### Long-Term Memory with Retrieval Config
 
 ```python
-from bedrock_agentcore.memory.integrations.strands.config import RetrievalConfig
+from bedrock_agentcore.memory.integrations.strands.config import (
+    AgentCoreMemoryConfig, RetrievalConfig
+)
 
 config = AgentCoreMemoryConfig(
     memory_id=memory_id,
@@ -251,62 +186,36 @@ config = AgentCoreMemoryConfig(
 )
 ```
 
-## Memory Strategies Explained
+### Message Batching
 
-### 1. Short-Term Memory (STM)
-- Stores conversation events within a session
-- Automatic expiry based on retention policy (default: 90 days)
-- Best for: Conversation continuity
+When `batch_size > 1`, messages are buffered and sent in a single API call. You must use a `with` block or call `close()` to flush remaining messages.
 
-### 2. Summary Memory Strategy
-- Automatically summarizes conversation sessions
-- Namespace: `/summaries/{actorId}/{sessionId}`
-- Best for: Session recaps, context compression
+```python
+config = AgentCoreMemoryConfig(
+    memory_id=MEM_ID,
+    session_id=SESSION_ID,
+    actor_id=ACTOR_ID,
+    batch_size=10,  # Buffer up to 10 messages before sending
+)
 
-### 3. User Preference Memory Strategy
-- Learns and stores user preferences across sessions
-- Namespace: `/preferences/{actorId}`
-- Best for: Personalization, user settings
+# Context manager guarantees all buffered messages are flushed
+with AgentCoreMemorySessionManager(config, region_name='us-east-1') as session_manager:
+    agent = Agent(
+        system_prompt="You are a helpful assistant.",
+        session_manager=session_manager,
+    )
+    agent("Hello!")
+    agent("Tell me about AWS")
+# All remaining buffered messages are automatically flushed
+```
 
-### 4. Semantic Memory Strategy
-- Extracts and stores factual information
-- Namespace: `/facts/{actorId}`
-- Best for: Knowledge retention, fact recall
-
-## Best Practices
-
-1. **Session IDs**: Use consistent, meaningful session IDs for related conversations
-2. **Actor IDs**: Use unique identifiers per user (e.g., user ID, email hash)
-3. **Memory Modes**: Start with `STM_ONLY`, add LTM strategies as needed
-4. **Testing**: Always test memory locally before deploying
-5. **Monitoring**: Check CloudWatch logs for memory-related errors
-6. **Cleanup**: Delete unused memory resources to avoid costs
-
-## Troubleshooting
-
-### Memory Not Persisting
-- Verify memory ID is correct
-- Check session_id is consistent across calls
-- Ensure memory mode is not `NO_MEMORY`
-- Check CloudWatch logs for errors
-
-### Memory Creation Fails
-- Verify AWS permissions for AgentCore Memory
-- Check if memory name already exists
-- Ensure region is supported
-
-### Agent Fails After Adding Memory
-- Start with `mode: NO_MEMORY` and test
-- Verify memory resource is ACTIVE
-- Check IAM role has memory permissions
-
-## Example: Complete Agent with Memory
+## Full Agent with Memory (BedrockAgentCoreApp)
 
 ```python
 import os
 from datetime import datetime
 from strands import Agent, tool
-from bedrock_agentcore import BedrockAgentCoreApp
+from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
 from bedrock_agentcore.memory.integrations.strands.session_manager import AgentCoreMemorySessionManager
 
@@ -319,36 +228,32 @@ app = BedrockAgentCoreApp()
 
 @app.entrypoint
 def invoke(payload):
-    # Memory configuration
     memory_id = os.environ.get("AGENTCORE_MEMORY_ID", "your-memory-id")
     session_id = payload.get("session_id", f"session_{datetime.now().strftime('%Y%m%d%H%M%S')}")
     actor_id = payload.get("actor_id", "default_user")
-    
-    # Create session manager
+
     config = AgentCoreMemoryConfig(
         memory_id=memory_id,
         session_id=session_id,
         actor_id=actor_id
     )
-    
+
     session_manager = AgentCoreMemorySessionManager(
         agentcore_memory_config=config,
-        region_name="us-west-2"
+        region_name="us-east-1"
     )
-    
-    # Create agent with memory and tools
+
     agent = Agent(
-        system_prompt="You are a helpful assistant with memory. Remember user preferences and past conversations.",
+        system_prompt="You are a helpful assistant with memory.",
         tools=[get_time],
         session_manager=session_manager
     )
-    
-    # Process request
+
     prompt = payload.get("prompt", "Hello")
     response = agent(prompt)
-    
+
     return {
-        "response": response,
+        "response": str(response),
         "session_id": session_id,
         "actor_id": actor_id
     }
@@ -357,28 +262,52 @@ if __name__ == "__main__":
     app.run()
 ```
 
+## Memory Strategies Explained
+
+| Strategy | Namespace Pattern | Use Case |
+|----------|------------------|----------|
+| **Summary** | `/summaries/{actorId}/{sessionId}` | Session recaps, context compression |
+| **User Preference** | `/preferences/{actorId}` | Personalization, learned settings |
+| **Semantic** | `/facts/{actorId}` | Knowledge retention, fact recall |
+
+## Memory Configuration Parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `memory_id` | str | Yes | ID of the memory resource |
+| `session_id` | str | Yes | Unique session identifier |
+| `actor_id` | str | Yes | Unique user/actor identifier |
+| `retrieval_config` | Dict | No | Configuration for LTM retrieval |
+| `batch_size` | int | No | Number of messages to buffer before sending |
+
+## Best Practices
+
+1. **Session IDs** — Use consistent, meaningful session IDs for related conversations
+2. **Actor IDs** — Use unique identifiers per user (e.g., user ID, email hash)
+3. **Memory Modes** — Start with STM only, add LTM strategies as needed
+4. **Event Retention** — Choose retention period up to 365 days for raw events
+5. **Security** — Use customer-managed KMS keys for sensitive data
+6. **Batching** — Use `batch_size > 1` for high-throughput conversations, always use `with` block
+
+## Troubleshooting
+
+### Memory Not Persisting
+- Verify memory ID is correct
+- Check session_id is consistent across calls
+- Check CloudWatch logs for errors
+
+### Memory Creation Fails
+- Verify AWS permissions for AgentCore Memory
+- Check if memory name already exists
+- Ensure region is supported
+
+### Agent Fails After Adding Memory
+- Verify memory resource is ACTIVE
+- Check IAM role has memory permissions
+- Test agent without memory first, then add it
+
 ## Resources
 
 - [AgentCore Memory Documentation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory.html)
 - [Strands Session Management](https://strandsagents.com/latest/documentation/docs/user-guide/concepts/agents/session-management/)
-- [Memory Namespaces Guide](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/session-actor-namespace.html)
-
-## Quick Reference
-
-```bash
-# Create memory
-agentcore memory create my_memory --wait
-
-# List memories
-agentcore memory list
-
-# Get memory details
-agentcore memory get <memory-id>
-
-# Delete memory
-agentcore memory delete <memory-id> --wait
-```
-
----
-
-**Remember**: Memory is created ONCE, then referenced by ID in your agent code. The memory resource persists independently of your agent deployments.
+- [Memory SDK Examples](https://github.com/aws/bedrock-agentcore-sdk-python/tree/main/src/bedrock_agentcore/memory/integrations/strands)

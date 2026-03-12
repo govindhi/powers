@@ -2,180 +2,193 @@
 
 ## Overview
 
-This guide provides step-by-step instructions for adding AgentCore Gateway to a Strands agent. Gateway enables your agent to access external tools via MCP (Model Context Protocol), including Lambda functions, OpenAPI services, and more.
+AgentCore Gateway provides a managed MCP endpoint that lets agents access external tools securely at scale. It converts APIs, Lambda functions, and existing services into MCP-compatible tools with built-in authentication, semantic search, and 1-click integrations for popular services (Salesforce, Slack, Jira, Asana, Zendesk).
 
 ## Prerequisites
 
+- AgentCore CLI installed: `npm install -g @aws/agentcore`
 - Existing Strands agent deployed or ready to deploy
-- `bedrock-agentcore-starter-toolkit` installed
+- `bedrock-agentcore` Python SDK installed
 - AWS credentials configured
-- Lambda functions or APIs to expose as tools (optional)
 
-## What is AgentCore Gateway?
+## Key Capabilities
 
-AgentCore Gateway is a managed MCP endpoint that provides:
-- **Centralized Tool Access**: Single endpoint for multiple tool sources
-- **Built-in Authentication**: Automatic OAuth2 setup with Cognito
-- **Multiple Target Types**: Lambda, OpenAPI, Smithy models, MCP servers
-- **Semantic Search**: Optional semantic search for tools
-- **Automatic Scaling**: Managed by AWS
+- **Centralized Tool Access** — Single MCP endpoint for multiple tool sources
+- **Comprehensive Authentication** — Inbound (agent identity) and outbound (tool credentials) auth
+- **Multiple Target Types** — Lambda, OpenAPI, Smithy models, MCP servers, API Gateway
+- **1-Click Integrations** — Salesforce, Slack, Jira, Asana, Zendesk
+- **Semantic Tool Selection** — Agents search across tools to find the right ones for their task
+- **Serverless** — Fully managed, auto-scaling infrastructure
 
 ## Architecture
 
 ```
-Your Agent (Strands)
+Your Agent (Strands / LangGraph / etc.)
     ↓ (OAuth2 Bearer Token)
 AgentCore Gateway (MCP Endpoint)
-    ↓ (IAM Role / API Key)
+    ↓ (IAM Role / API Key / OAuth2)
 ├── Lambda Functions
 ├── OpenAPI Services
 ├── Smithy Models (AWS Services)
-└── MCP Servers
+├── MCP Servers
+├── API Gateway REST APIs
+└── 1-Click Integrations (Slack, Jira, etc.)
 ```
 
-## Step 1: Create Gateway
+## Step 1: Add a Gateway to Your Project
 
 ```bash
-agentcore gateway create-mcp-gateway \
-    --name MyAgentGateway \
-    --region us-west-2 \
-    --enable_semantic_search
+# No authorization (development/testing)
+agentcore add gateway --name MyGateway
+
+# With CUSTOM_JWT authorization (production)
+agentcore add gateway \
+  --name MyGateway \
+  --authorizer-type CUSTOM_JWT \
+  --discovery-url https://idp.example.com/.well-known/openid-configuration \
+  --allowed-audience my-api \
+  --allowed-clients my-client-id \
+  --agent-client-id agent-client-id \
+  --agent-client-secret agent-client-secret
 ```
 
-This automatically creates:
-- Gateway endpoint URL
-- Cognito User Pool for OAuth2
-- IAM execution role
-- Client credentials
+**`agentcore add gateway` flags:**
 
-**Save the output** - you'll need:
-- Gateway ARN
-- Gateway URL
-- Gateway ID
-- Client ID (from Cognito)
-- Client Secret (from Cognito)
+| Flag | Description |
+|------|-------------|
+| `--name <name>` | Gateway name |
+| `--description <desc>` | Gateway description |
+| `--authorizer-type <type>` | `NONE` (default) or `CUSTOM_JWT` |
+| `--discovery-url <url>` | OIDC discovery URL (required for CUSTOM_JWT) |
+| `--allowed-audience <values>` | Comma-separated allowed audiences (required for CUSTOM_JWT) |
+| `--allowed-clients <values>` | Comma-separated allowed client IDs (required for CUSTOM_JWT) |
+| `--allowed-scopes <scopes>` | Comma-separated allowed scopes (optional for CUSTOM_JWT) |
+| `--agent-client-id <id>` | Agent OAuth client ID for Bearer token auth (CUSTOM_JWT) |
+| `--agent-client-secret <secret>` | Agent OAuth client secret (CUSTOM_JWT) |
+| `--json` | JSON output |
 
 ## Step 2: Add Gateway Targets
 
-### Option A: Lambda Function Target
+Targets are backend tools exposed through a gateway. Five target types are supported:
+`mcp-server`, `api-gateway`, `open-api-schema`, `smithy-model`, and `lambda-function-arn`.
 
-Create a Lambda target configuration file `lambda_target.json`:
-
-```json
-{
-    "lambdaArn": "arn:aws:lambda:us-west-2:123456789:function:MyFunction",
-    "toolSchema": {
-        "inlinePayload": [
-            {
-                "name": "my_tool",
-                "description": "Description of what this tool does",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "param1": {
-                            "type": "string",
-                            "description": "First parameter"
-                        },
-                        "param2": {
-                            "type": "number",
-                            "description": "Second parameter"
-                        }
-                    },
-                    "required": ["param1"]
-                }
-            }
-        ]
-    }
-}
-```
-
-Add the target:
+### MCP Server Target
 
 ```bash
-agentcore gateway create-mcp-gateway-target \
-    --gateway-arn <gateway-arn-from-step-1> \
-    --gateway-url <gateway-url-from-step-1> \
-    --role-arn <role-arn-from-step-1> \
-    --name MyLambdaTarget \
-    --target-type lambda \
-    --target-payload "$(cat lambda_target.json)" \
-    --region us-west-2
+agentcore add gateway-target \
+  --name WeatherTools \
+  --type mcp-server \
+  --endpoint https://mcp.example.com/mcp \
+  --gateway MyGateway
 ```
 
-### Option B: OpenAPI Service Target
+### MCP Server with OAuth Outbound Auth
 
 ```bash
-agentcore gateway create-mcp-gateway-target \
-    --gateway-arn <gateway-arn> \
-    --gateway-url <gateway-url> \
-    --role-arn <role-arn> \
-    --name MyAPITarget \
-    --target-type openApiSchema \
-    --target-payload '{
-        "openApiSchema": {
-            "uri": "https://api.example.com/openapi.json"
-        }
-    }' \
-    --credentials '{
-        "api_key": "your-api-key",
-        "credential_location": "header",
-        "credential_parameter_name": "X-API-Key"
-    }' \
-    --region us-west-2
+agentcore add gateway-target \
+  --name SecureTools \
+  --type mcp-server \
+  --endpoint https://api.example.com/mcp \
+  --gateway MyGateway \
+  --outbound-auth oauth \
+  --oauth-client-id my-client \
+  --oauth-client-secret my-secret \
+  --oauth-discovery-url https://auth.example.com/.well-known/openid-configuration
 ```
 
-### Option C: Smithy Model Target (AWS Services)
+### API Gateway REST API Target
 
 ```bash
-agentcore gateway create-mcp-gateway-target \
-    --gateway-arn <gateway-arn> \
-    --gateway-url <gateway-url> \
-    --role-arn <role-arn> \
-    --name DynamoDBTarget \
-    --target-type smithyModel \
-    --region us-west-2
+agentcore add gateway-target \
+  --name PetStore \
+  --type api-gateway \
+  --rest-api-id abc123 \
+  --stage prod \
+  --tool-filter-path '/pets/*' \
+  --tool-filter-methods GET,POST \
+  --gateway MyGateway
 ```
 
-## Step 3: Get Gateway Credentials
-
-Retrieve Cognito client credentials:
+### OpenAPI Schema Target
 
 ```bash
-# Get gateway details
-agentcore gateway get-mcp-gateway --name MyAgentGateway --region us-west-2
+agentcore add gateway-target \
+  --name PetStoreAPI \
+  --type open-api-schema \
+  --schema specs/petstore.json \
+  --gateway MyGateway \
+  --outbound-auth oauth \
+  --credential-name MyOAuth
+```
 
-# Extract client ID from output, then get secret
-aws cognito-idp describe-user-pool-client \
-    --user-pool-id <user-pool-id> \
-    --client-id <client-id> \
-    --region us-west-2 \
-    --query 'UserPoolClient.[ClientId,ClientSecret]' \
-    --output json
+### Smithy Model Target
+
+```bash
+agentcore add gateway-target \
+  --name MyService \
+  --type smithy-model \
+  --schema models/service.json \
+  --gateway MyGateway
+```
+
+### Lambda Function ARN Target
+
+```bash
+agentcore add gateway-target \
+  --name MyLambdaTools \
+  --type lambda-function-arn \
+  --lambda-arn arn:aws:lambda:us-east-1:123456789012:function:my-func \
+  --tool-schema-file tools.json \
+  --gateway MyGateway
+```
+
+**`agentcore add gateway-target` flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--name <name>` | Target name |
+| `--description <desc>` | Target description |
+| `--type <type>` | `mcp-server`, `api-gateway`, `open-api-schema`, `smithy-model`, `lambda-function-arn` |
+| `--endpoint <url>` | MCP server endpoint URL (mcp-server) |
+| `--gateway <name>` | Gateway to attach target to |
+| `--outbound-auth <type>` | `oauth`, `api-key`, or `none` |
+| `--credential-name <name>` | Existing credential name for outbound auth |
+| `--oauth-client-id <id>` | OAuth client ID (creates credential inline) |
+| `--oauth-client-secret <secret>` | OAuth client secret |
+| `--oauth-discovery-url <url>` | OAuth discovery URL |
+| `--oauth-scopes <scopes>` | OAuth scopes, comma-separated |
+| `--rest-api-id <id>` | API Gateway REST API ID (api-gateway) |
+| `--stage <stage>` | API Gateway stage name (api-gateway) |
+| `--tool-filter-path <path>` | Filter API paths, supports wildcards (api-gateway) |
+| `--tool-filter-methods <methods>` | Comma-separated HTTP methods to expose (api-gateway) |
+| `--schema <path>` | Path to schema file (open-api-schema, smithy-model) |
+| `--lambda-arn <arn>` | Lambda function ARN (lambda-function-arn) |
+| `--tool-schema-file <path>` | Tool schema file (lambda-function-arn) |
+| `--json` | JSON output |
+
+> **Auth notes:** `smithy-model` and `lambda-function-arn` use IAM role auth (no `--outbound-auth`).
+> `open-api-schema` requires `--outbound-auth` (`oauth` or `api-key`). `api-gateway` supports `api-key` or `none`.
+> `mcp-server` supports `oauth` or `none`.
+
+## Step 3: Deploy
+
+After adding gateway and targets, deploy to provision them in AWS:
+
+```bash
+agentcore deploy -y
 ```
 
 ## Step 4: Update Agent Code
 
-### Install Required Dependencies
+### Install Dependencies
 
-Add to `pyproject.toml`:
-```toml
-dependencies = [
-    "bedrock-agentcore >= 1.0.3",
-    "httpx >= 0.27.0",
-    "strands-agents >= 1.13.0"
-]
-```
-
-Or `requirements.txt`:
-```
-bedrock-agentcore>=1.0.3
-httpx>=0.27.0
-strands-agents>=1.13.0
+```bash
+pip install 'bedrock-agentcore>=1.0.3' 'httpx>=0.27.0' 'strands-agents>=1.13.0'
 ```
 
 ### Create MCP Client with OAuth2
 
-Create or update `src/mcp_client/client.py`:
+Create `src/mcp_client/client.py`:
 
 ```python
 import os
@@ -184,23 +197,19 @@ from datetime import datetime, timedelta
 from mcp.client.streamable_http import streamablehttp_client
 from strands.tools.mcp.mcp_client import MCPClient
 
-# Gateway configuration
 GATEWAY_MCP_URL = os.environ.get("GATEWAY_MCP_URL")
 GATEWAY_CLIENT_ID = os.environ.get("GATEWAY_CLIENT_ID")
 GATEWAY_CLIENT_SECRET = os.environ.get("GATEWAY_CLIENT_SECRET")
 GATEWAY_TOKEN_ENDPOINT = os.environ.get("GATEWAY_TOKEN_ENDPOINT")
 GATEWAY_SCOPE = os.environ.get("GATEWAY_SCOPE")
 
-# Token cache
 _token_cache = {"token": None, "expires_at": None}
 
 def get_oauth_token():
-    """Get OAuth2 token for gateway authentication with caching"""
-    # Check if cached token is still valid
+    """Get OAuth2 token with caching."""
     if _token_cache["token"] and _token_cache["expires_at"] and datetime.now() < _token_cache["expires_at"]:
         return _token_cache["token"]
-    
-    # Fetch new token
+
     response = httpx.post(
         GATEWAY_TOKEN_ENDPOINT,
         data={
@@ -211,11 +220,10 @@ def get_oauth_token():
         },
         headers={"Content-Type": "application/x-www-form-urlencoded"}
     )
-    
+
     if response.status_code == 200:
         data = response.json()
         token = data["access_token"]
-        # Cache token with 5 minute buffer before expiry
         expires_in = data.get("expires_in", 3600) - 300
         _token_cache["token"] = token
         _token_cache["expires_at"] = datetime.now() + timedelta(seconds=expires_in)
@@ -224,9 +232,8 @@ def get_oauth_token():
         raise Exception(f"Failed to get OAuth token: {response.status_code} - {response.text}")
 
 def get_streamable_http_mcp_client() -> MCPClient:
-    """Returns an MCP Client configured for AgentCore Gateway"""
+    """Returns an MCP Client configured for AgentCore Gateway."""
     access_token = get_oauth_token()
-    
     return MCPClient(
         lambda: streamablehttp_client(
             GATEWAY_MCP_URL,
@@ -237,303 +244,10 @@ def get_streamable_http_mcp_client() -> MCPClient:
 
 ### Update Main Agent Code
 
-**Recommended Pattern** (cleaner, more maintainable):
-
 ```python
 from strands import Agent, tool
-from bedrock_agentcore import BedrockAgentCoreApp
+from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from mcp_client.client import get_streamable_http_mcp_client
-from model.load import load_model
-
-# Local tools
-@tool
-def local_tool(param: str) -> str:
-    """A local tool that runs in the agent"""
-    return f"Processed: {param}"
-
-app = BedrockAgentCoreApp()
-
-@app.entrypoint
-def invoke(payload):
-    # Create MCP client
-    mcp_client = get_streamable_http_mcp_client()
-    
-    # Get gateway tools within context manager
-    with mcp_client:
-        gateway_tools = mcp_client.list_tools_sync()
-        
-        # Create agent with all tools
-        agent = Agent(
-            model=load_model(),
-            tools=[local_tool] + gateway_tools,
-            system_prompt="You are a helpful assistant with access to various tools."
-        )
-        
-        prompt = payload.get("prompt", "Hello")
-        response = agent(prompt)
-        
-        return {"response": response}
-
-if __name__ == "__main__":
-    app.run()
-```
-
-**Alternative Pattern** (if you need to reuse the client):
-
-```python
-from strands import Agent, tool
-from bedrock_agentcore import BedrockAgentCoreApp
-from mcp_client.client import get_streamable_http_mcp_client
-from model.load import load_model
-
-# Local tools
-@tool
-def local_tool(param: str) -> str:
-    """A local tool that runs in the agent"""
-    return f"Processed: {param}"
-
-# Create MCP client once (reusable)
-mcp_client = get_streamable_http_mcp_client()
-
-app = BedrockAgentCoreApp()
-
-@app.entrypoint
-def invoke(payload):
-    # Get gateway tools
-    with mcp_client:
-        gateway_tools = mcp_client.list_tools_sync()
-        
-        # Create agent with all tools
-        agent = Agent(
-            model=load_model(),
-            tools=[local_tool] + gateway_tools,
-            system_prompt="You are a helpful assistant with access to various tools."
-        )
-        
-        prompt = payload.get("prompt", "Hello")
-        response = agent(prompt)
-        
-        return {"response": response}
-
-if __name__ == "__main__":
-    app.run()
-```
-
-## Step 5: Configure Environment Variables
-
-Create `.env` file:
-
-```bash
-# Gateway Configuration
-GATEWAY_MCP_URL=https://your-gateway-id.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp
-GATEWAY_CLIENT_ID=your-client-id
-GATEWAY_CLIENT_SECRET=your-client-secret
-GATEWAY_TOKEN_ENDPOINT=https://your-cognito-domain.auth.us-west-2.amazoncognito.com/oauth2/token
-GATEWAY_SCOPE=YourGatewayName/invoke
-
-# AWS Configuration
-AWS_REGION=us-west-2
-```
-
-**IMPORTANT**: Never commit `.env` files with secrets to version control!
-
-## Step 6: Deploy Agent
-
-```bash
-agentcore launch
-```
-
-## Step 7: Test Gateway Integration
-
-```bash
-# Test with a prompt that should use gateway tools
-agentcore invoke '{
-    "prompt": "Use the my_tool function with param1 set to test"
-}'
-```
-
-## Gateway Management Commands
-
-### List Gateways
-```bash
-agentcore gateway list-mcp-gateways --region us-west-2
-```
-
-### Get Gateway Details
-```bash
-agentcore gateway get-mcp-gateway --name MyAgentGateway --region us-west-2
-```
-
-### List Gateway Targets
-```bash
-agentcore gateway list-mcp-gateway-targets --name MyAgentGateway --region us-west-2
-```
-
-### Get Target Details
-```bash
-agentcore gateway get-mcp-gateway-target \
-    --name MyAgentGateway \
-    --target-name MyLambdaTarget \
-    --region us-west-2
-```
-
-### Delete Gateway Target
-```bash
-agentcore gateway delete-mcp-gateway-target \
-    --name MyAgentGateway \
-    --target-name MyLambdaTarget \
-    --region us-west-2
-```
-
-### Delete Gateway (with all targets)
-```bash
-agentcore gateway delete-mcp-gateway \
-    --name MyAgentGateway \
-    --force \
-    --region us-west-2
-```
-
-## Target Types Explained
-
-### 1. Lambda Target
-- **Use for**: Custom business logic, AWS service integrations
-- **Authentication**: IAM role (automatic)
-- **Configuration**: Requires Lambda ARN and tool schema
-- **Example**: Data processing, database queries, custom APIs
-
-### 2. OpenAPI Target
-- **Use for**: External REST APIs with OpenAPI specs
-- **Authentication**: API key or OAuth2
-- **Configuration**: Requires OpenAPI spec URI
-- **Example**: Weather APIs, payment gateways, third-party services
-
-### 3. Smithy Model Target
-- **Use for**: AWS services (DynamoDB, S3, etc.)
-- **Authentication**: IAM role (automatic)
-- **Configuration**: Minimal, uses pre-configured models
-- **Example**: DynamoDB operations, S3 file management
-
-### 4. MCP Server Target
-- **Use for**: Existing MCP-compatible services
-- **Authentication**: Varies by server
-- **Configuration**: Server endpoint and credentials
-- **Example**: Custom MCP servers, third-party MCP services
-
-## Lambda Function Requirements
-
-Your Lambda function should handle tool calls:
-
-```python
-import json
-
-def lambda_handler(event, context):
-    """
-    Event structure:
-    {
-        "tool_name": "my_tool",
-        "arguments": {
-            "param1": "value1",
-            "param2": 123
-        }
-    }
-    """
-    tool_name = event.get('tool_name')
-    arguments = event.get('arguments', {})
-    
-    if tool_name == 'my_tool':
-        param1 = arguments.get('param1')
-        # Process the request
-        result = {"status": "success", "data": f"Processed {param1}"}
-        return result
-    
-    return {"error": f"Unknown tool: {tool_name}"}
-```
-
-## OpenAPI Credential Types
-
-### API Key Authentication
-```json
-{
-    "api_key": "your-api-key",
-    "credential_location": "header",
-    "credential_parameter_name": "X-API-Key"
-}
-```
-
-### OAuth2 (Custom Provider)
-```json
-{
-    "oauth2_provider_config": {
-        "customOauth2ProviderConfig": {
-            "oauthDiscovery": {
-                "discoveryUrl": "https://auth.example.com/.well-known/openid-configuration"
-            },
-            "clientId": "your-client-id",
-            "clientSecret": "your-client-secret"
-        }
-    },
-    "scopes": ["read", "write"]
-}
-```
-
-### OAuth2 (Google)
-```json
-{
-    "oauth2_provider_config": {
-        "googleOauth2ProviderConfig": {
-            "clientId": "your-google-client-id",
-            "clientSecret": "your-google-client-secret"
-        }
-    },
-    "scopes": ["https://www.googleapis.com/auth/userinfo.email"]
-}
-```
-
-## Best Practices
-
-1. **Token Caching**: Always cache OAuth tokens to avoid rate limits
-2. **Error Handling**: Implement retry logic for gateway calls
-3. **Tool Naming**: Use descriptive, unique tool names
-4. **Schema Validation**: Ensure tool schemas match Lambda expectations
-5. **Security**: Never commit credentials to version control
-6. **Monitoring**: Check CloudWatch logs for gateway errors
-7. **Testing**: Test gateway tools locally before deploying
-
-## Troubleshooting
-
-### Gateway Tools Not Available
-- Verify gateway URL is correct
-- Check OAuth token is being generated
-- Ensure gateway status is READY
-- Verify target status is READY
-
-### Authentication Errors
-- Check client ID and secret are correct
-- Verify token endpoint URL
-- Ensure scope matches gateway name
-- Check token expiry and refresh logic
-
-### Tool Execution Fails
-- Verify Lambda function permissions
-- Check Lambda function logs in CloudWatch
-- Ensure tool schema matches Lambda expectations
-- Verify IAM role has Lambda invoke permissions
-
-### Gateway Creation Fails
-- Check AWS permissions for AgentCore Gateway
-- Verify region is supported
-- Ensure gateway name is unique
-
-## Example: Complete Agent with Gateway
-
-**Complete Working Example** (src/main.py):
-
-```python
-import os
-from strands import Agent, tool
-from bedrock_agentcore import BedrockAgentCoreApp
-from mcp_client.client import get_streamable_http_mcp_client
-from model.load import load_model
 
 @tool
 def local_calculator(a: int, b: int) -> int:
@@ -544,89 +258,85 @@ app = BedrockAgentCoreApp()
 
 @app.entrypoint
 def invoke(payload):
-    # Create MCP client for gateway
     mcp_client = get_streamable_http_mcp_client()
-    
-    # Get gateway tools within context manager
+
     with mcp_client:
         gateway_tools = mcp_client.list_tools_sync()
-        
-        # Create agent with both local and gateway tools
+
         agent = Agent(
-            model=load_model(),
             tools=[local_calculator] + gateway_tools,
-            system_prompt="You are a helpful assistant with access to local and remote tools."
+            system_prompt="You are a helpful assistant with local and remote tools."
         )
-        
+
         prompt = payload.get("prompt", "Hello")
         response = agent(prompt)
-        
-        return {"response": response}
+        return {"response": str(response)}
 
 if __name__ == "__main__":
     app.run()
 ```
 
-**MCP Client Module** (src/mcp_client/client.py):
+## Step 5: Configure Environment Variables
+
+Add to `agentcore/.env.local`:
+```bash
+GATEWAY_MCP_URL=https://your-gateway-id.gateway.bedrock-agentcore.us-west-2.amazonaws.com/mcp
+GATEWAY_CLIENT_ID=your-client-id
+GATEWAY_CLIENT_SECRET=your-client-secret
+GATEWAY_TOKEN_ENDPOINT=https://your-cognito-domain.auth.us-west-2.amazoncognito.com/oauth2/token
+GATEWAY_SCOPE=YourGatewayName/invoke
+AWS_REGION=us-west-2
+```
+
+> Never commit secrets to version control. `agentcore/.env.local` is gitignored by default.
+
+## Step 6: Deploy and Test
+
+```bash
+agentcore deploy -y
+agentcore invoke "Use the my_tool function with param1 set to test"
+```
+
+## Managing Gateways and Targets
+
+```bash
+# Remove a gateway target
+agentcore remove gateway-target --name WeatherTools
+
+# Remove a gateway (and its targets)
+agentcore remove gateway --name MyGateway --force
+
+# Deploy after changes
+agentcore deploy -y
+```
+
+## Target Types
+
+| Type | Use Case | Auth | Example |
+|------|----------|------|---------|
+| **mcp-server** | Existing MCP services | `oauth` or `none` | Custom MCP servers |
+| **api-gateway** | API Gateway REST APIs | `api-key` or `none` | Internal APIs |
+| **open-api-schema** | External REST APIs | `oauth` or `api-key` (required) | Weather APIs, payment gateways |
+| **smithy-model** | AWS services | IAM role (automatic) | DynamoDB, S3 operations |
+| **lambda-function-arn** | Custom business logic | IAM role (automatic) | Data processing, DB queries |
+
+## Lambda Function Requirements
 
 ```python
-import os
-import httpx
-from datetime import datetime, timedelta
-from mcp.client.streamable_http import streamablehttp_client
-from strands.tools.mcp.mcp_client import MCPClient
+import json
 
-# Gateway configuration from environment
-GATEWAY_MCP_URL = os.environ.get("GATEWAY_MCP_URL")
-GATEWAY_CLIENT_ID = os.environ.get("GATEWAY_CLIENT_ID")
-GATEWAY_CLIENT_SECRET = os.environ.get("GATEWAY_CLIENT_SECRET")
-GATEWAY_TOKEN_ENDPOINT = os.environ.get("GATEWAY_TOKEN_ENDPOINT")
-GATEWAY_SCOPE = os.environ.get("GATEWAY_SCOPE")
+def lambda_handler(event, context):
+    tool_name = event.get('tool_name')
+    arguments = event.get('arguments', {})
 
-# Token cache for performance
-_token_cache = {"token": None, "expires_at": None}
+    if tool_name == 'my_tool':
+        param1 = arguments.get('param1')
+        return {"status": "success", "data": f"Processed {param1}"}
 
-def get_oauth_token():
-    """Get OAuth2 token with caching"""
-    if _token_cache["token"] and _token_cache["expires_at"] and datetime.now() < _token_cache["expires_at"]:
-        return _token_cache["token"]
-    
-    response = httpx.post(
-        GATEWAY_TOKEN_ENDPOINT,
-        data={
-            "grant_type": "client_credentials",
-            "client_id": GATEWAY_CLIENT_ID,
-            "client_secret": GATEWAY_CLIENT_SECRET,
-            "scope": GATEWAY_SCOPE
-        },
-        headers={"Content-Type": "application/x-www-form-urlencoded"}
-    )
-    
-    if response.status_code == 200:
-        data = response.json()
-        token = data["access_token"]
-        expires_in = data.get("expires_in", 3600) - 300
-        _token_cache["token"] = token
-        _token_cache["expires_at"] = datetime.now() + timedelta(seconds=expires_in)
-        return token
-    else:
-        raise Exception(f"Failed to get OAuth token: {response.status_code}")
-
-def get_streamable_http_mcp_client() -> MCPClient:
-    """Returns an MCP Client configured for AgentCore Gateway"""
-    access_token = get_oauth_token()
-    
-    return MCPClient(
-        lambda: streamablehttp_client(
-            GATEWAY_MCP_URL,
-            headers={"Authorization": f"Bearer {access_token}"}
-        )
-    )
+    return {"error": f"Unknown tool: {tool_name}"}
 ```
 
 ## Combining Gateway with Memory
-
-You can use both Gateway and Memory together:
 
 ```python
 from bedrock_agentcore.memory.integrations.strands.config import AgentCoreMemoryConfig
@@ -644,22 +354,67 @@ def invoke(payload):
         agentcore_memory_config=memory_config,
         region_name="us-west-2"
     )
-    
+
     # Gateway setup
-    with gateway_client as client:
-        gateway_tools = client.list_tools_sync()
-        
-        # Agent with both memory and gateway tools
+    mcp_client = get_streamable_http_mcp_client()
+    with mcp_client:
+        gateway_tools = mcp_client.list_tools_sync()
+
         agent = Agent(
-            model=load_model(),
             tools=gateway_tools,
-            session_manager=session_manager
+            session_manager=session_manager,
+            system_prompt="You are a helpful assistant."
         )
-        
-        prompt = payload.get("prompt")
-        response = agent(prompt)
-        
-        return {"response": response}
+
+        response = agent(payload.get("prompt"))
+        return {"response": str(response)}
+```
+
+## Best Practices
+
+1. **Token Caching** — Always cache OAuth tokens to avoid rate limits
+2. **Error Handling** — Implement retry logic for gateway calls
+3. **Tool Naming** — Use descriptive, unique tool names
+4. **Schema Validation** — Ensure tool schemas match Lambda expectations
+5. **Security** — Never commit credentials to version control
+6. **Monitoring** — Check CloudWatch logs for gateway errors
+
+## Troubleshooting
+
+| Issue | Solution |
+|-------|----------|
+| Gateway tools not available | Verify gateway URL, check OAuth token, ensure gateway status is READY |
+| Authentication errors | Check client ID/secret, verify token endpoint URL, ensure scope matches gateway name |
+| Tool execution fails | Verify Lambda permissions, check CloudWatch logs, ensure schema matches |
+| Gateway creation fails | Check AWS permissions, verify region support, ensure unique name |
+
+## Gateway Setup Quick Reference
+
+```bash
+# Add gateway
+agentcore add gateway --name MyGateway
+
+# Add MCP server target
+agentcore add gateway-target \
+  --name WeatherTools \
+  --type mcp-server \
+  --endpoint https://mcp.example.com/mcp \
+  --gateway MyGateway
+
+# Add Lambda target
+agentcore add gateway-target \
+  --name MyLambdaTools \
+  --type lambda-function-arn \
+  --lambda-arn arn:aws:lambda:us-east-1:123456789012:function:my-func \
+  --tool-schema-file tools.json \
+  --gateway MyGateway
+
+# Deploy
+agentcore deploy -y
+
+# Remove
+agentcore remove gateway-target --name WeatherTools
+agentcore remove gateway --name MyGateway --force
 ```
 
 ## Resources
@@ -667,29 +422,3 @@ def invoke(payload):
 - [AgentCore Gateway Documentation](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway.html)
 - [MCP Protocol Specification](https://modelcontextprotocol.io/)
 - [Strands MCP Tools](https://strandsagents.com/latest/documentation/docs/user-guide/concepts/tools/mcp-tools/)
-
-## Quick Reference
-
-```bash
-# Create gateway
-agentcore gateway create-mcp-gateway --name MyGateway --region us-west-2
-
-# Add Lambda target
-agentcore gateway create-mcp-gateway-target \
-    --gateway-arn <arn> \
-    --gateway-url <url> \
-    --role-arn <role> \
-    --name MyTarget \
-    --target-type lambda \
-    --target-payload "$(cat config.json)"
-
-# List gateways
-agentcore gateway list-mcp-gateways
-
-# Delete gateway
-agentcore gateway delete-mcp-gateway --name MyGateway --force
-```
-
----
-
-**Remember**: Gateway provides centralized access to external tools. Create the gateway once, add targets as needed, and reference it in your agent code via OAuth2 authentication.

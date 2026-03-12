@@ -1,348 +1,458 @@
 # Getting Started with AgentCore
 
 ## Prerequisites
-- Install the bedrock-agentcore-starter-toolkit before starting: `pip install bedrock-agentcore-starter-toolkit`
+
+- **Node.js 20.x or later** (required for the CLI)
+- **uv** for Python agents ([install](https://docs.astral.sh/uv/getting-started/installation/))
+- **AWS credentials** configured (`aws configure`)
+- **Model access** enabled in the Amazon Bedrock console
+
+## Install the AgentCore CLI
+
+```bash
+npm install -g @aws/agentcore
+```
+
+> **Migration note:** If you previously used `bedrock-agentcore-starter-toolkit`, uninstall it first:
+> ```bash
+> pip uninstall bedrock-agentcore-starter-toolkit
+> ```
+
+Verify installation:
+```bash
+agentcore --help
+```
 
 ## Getting Additional Steering Files
-When working with AgentCore, you should retrieve the specialized steering files for memory and gatewagsy management:
 
-**To get the Memory steering file:**
-```bash
-# Ask Kiro to fetch and save the memory steering documentation
-"Get the AgentCore Memory steering file and save it to .kiro/steering/"
-```
+When working with AgentCore primitives, retrieve the specialized steering files:
 
-**To get the Gateway steering file:**
-```bash
-# Ask Kiro to fetch and save the gateway steering documentation
-"Get the AgentCore Gateway steering file and save it to .kiro/steering/"
-```
-
-These steering files provide detailed guidance on:
-- Memory resource creation and CLI commands
-- Gateway deployment and configuration
-- Best practices and troubleshooting
-
-## Memory Management
-**CRITICAL:** When the user mentions "memory" or asks about AgentCore Memory, ALWAYS use the `manage_agentcore_memory` MCP tool to get complete documentation and CLI commands. This tool provides:
-- Memory resource creation and configuration
-- Complete CLI command reference for memory operations
-- Best practices for memory integration
-
-DO NOT attempt to manually configure memory without first consulting this tool.
-
-**IMPORTANT - Memory and Deployment:**
-- If the user has created AgentCore Memory resources but wants to deploy their agent, ALWAYS launch with `mode: NO_MEMORY` in the `.bedrock_agentcore.yaml` configuration first
-- Memory integration should be added AFTER the initial successful deployment
-- The agent code can still include memory session manager logic - it will simply not persist when `NO_MEMORY` is configured
-- Once the agent is successfully deployed, you can update the configuration to use `STM_ONLY` or `STM_AND_LTM` and redeploy
-
-## AgentCore Gateway for MCP Tools
-**CRITICAL:** When the user mentions "gateway" or asks about AgentCore Gateway, MCP tools, or exposing APIs as tools, ALWAYS use the `manage_agentcore_gateway` MCP tool to get complete documentation and CLI commands. This tool provides:
-- Gateway creation and configuration requirements
-- Step-by-step CLI deployment workflow
-- Target management for Lambda, OpenAPI, and Smithy models
-- Authentication and authorization setup
-- Common issues and troubleshooting
-
-DO NOT attempt to manually configure gateways without first consulting this tool.
+- **Memory:** `readPowerSteering("agentcore", "agentcore-memory-integration.md")`
+- **Gateway:** `readPowerSteering("agentcore", "agentcore-gateway-integration.md")`
+- **Identity:** `readPowerSteering("agentcore", "agentcore-identity.md")`
+- **Observability:** `readPowerSteering("agentcore", "agentcore-observability.md")`
+- **Evaluations:** Evaluations are accessed via the AWS SDK (boto3), not the AgentCore CLI. See `readPowerSteering("agentcore", "agentcore-evaluations.md")`
 
 ## Two Paths: New Project vs Existing Agent
 
-### Path 1: Deploying an Existing Agent
-**If you already have an agent**, DO NOT use `agentcore create`. Instead:
+### Path 1: Create a New Project from Scratch
 
-1. **Use the MCP tool to get deployment requirements:**
-   - Call `manage_agentcore_runtime` tool to understand code requirements
-   - This provides the complete deployment guide for existing agents
+Use `agentcore create` to initialize a new agent project.
 
-2. **Key requirements for existing agents:**
-   - Wrap your agent with `BedrockAgentCoreApp`
-   - Add `@app.entrypoint` decorator
-   - Include `bedrock-agentcore` in requirements.txt
-   - Then use `agentcore configure` and `agentcore launch`
-
-**IMPORTANT:** The `agentcore create` command is ONLY for creating NEW projects from scratch. Using it on an existing agent will overwrite your code.
-
----
-
-### Path 2: Create a New Project from Scratch
-Use `agentcore create` to initialize a new agent project workspace.
-
-**IMPORTANT FOR AI ASSISTANTS:** Always use `--non-interactive` mode when running this command programmatically. Interactive mode is only for human users running the command manually.
-
-**DEFAULT BEHAVIOR:** If the user does not specify specific options (template, agent-framework, model-provider), use the defaults:
-- Template: `basic`
-- Agent Framework: `Strands`
-- Model Provider: `Bedrock`
-
-This means you can simply run `agentcore create --non-interactive --project-name <name>` and it will use all defaults.
-
-**Command:**
+**Interactive mode (recommended for humans):**
 ```bash
-agentcore create --non-interactive --project-name <name> --template <template> --agent-framework <framework> --model-provider <provider>
-```
-
-**Options:**
-- `--project-name, -p`: Project name (alphanumeric only, max 36 chars, must start with a letter, no dashes or underscores)
-- `--template, -t`: Template type - `basic` for runtime-only or `production` for monorepo with IaC (default: basic)
-- `--agent-framework`: Agent SDK provider (Strands, ClaudeAgents, OpenAI, etc.) (default: Strands)
-- `--model-provider, -mp`: Model provider (Bedrock, OpenAI, etc.) (default: Bedrock)
-- `--provider-api-key, -key`: API key for non-Bedrock providers
-- `--iac`: Infrastructure as code provider (CDK or Terraform) - required for production template
-- `--non-interactive`: Run in non-interactive mode (auto-enabled when flags are provided)
-- `--venv` / `--no-venv`: Automatically create a venv and install dependencies (default: true)
-
-**Examples:**
-```bash
-# AI Assistant usage (non-interactive, basic template with defaults)
-agentcore create --non-interactive --project-name MyAgent --template basic --agent-framework Strands --model-provider Bedrock
-
-# With custom agent framework
-agentcore create --non-interactive --project-name MyAgent --template basic --agent-framework ClaudeAgents --model-provider Bedrock
-
-# Production template with IaC
-agentcore create --non-interactive --project-name MyAgent --template production --agent-framework Strands --model-provider Bedrock --iac CDK
-
-# Minimal command (uses all defaults: basic template, Strands, Bedrock)
-agentcore create --non-interactive --project-name MyAgent
-
-# Human user interactive mode (manual use only)
 agentcore create
 ```
 
+The wizard guides you through:
+- Choosing a framework (Strands Agents, LangChain/LangGraph, Google ADK, OpenAI Agents)
+- Providing a project name
+- Selecting a model provider (Amazon Bedrock, Anthropic, Google Gemini, OpenAI)
+- Optionally adding memory (shortTerm or longAndShortTerm)
+
+**Non-interactive mode (for scripting / AI assistants):**
+```bash
+# Use all defaults (Python, Strands, Bedrock, no memory)
+agentcore create --name MyProject --defaults
+
+# Custom configuration
+agentcore create \
+  --name MyProject \
+  --framework Strands \
+  --model-provider Bedrock \
+  --memory shortTerm
+
+# Preview without creating
+agentcore create --name MyProject --defaults --dry-run
+```
+
+**`agentcore create` flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--name <name>` | Project name (alphanumeric, max 23 chars) |
+| `--defaults` | Use defaults (Python, Strands, Bedrock, no memory) |
+| `--no-agent` | Skip agent creation |
+| `--language <lang>` | `Python` or `TypeScript` |
+| `--framework <fw>` | `Strands`, `LangChain_LangGraph`, `GoogleADK`, `OpenAIAgents` |
+| `--model-provider <p>` | `Bedrock`, `Anthropic`, `OpenAI`, `Gemini` |
+| `--build <type>` | `CodeZip` (default) or `Container` |
+| `--api-key <key>` | API key for non-Bedrock providers |
+| `--memory <opt>` | `none`, `shortTerm`, `longAndShortTerm` |
+| `--output-dir <dir>` | Output directory |
+| `--skip-git` | Skip git initialization |
+| `--skip-python-setup` | Skip venv setup |
+| `--dry-run` | Preview without creating |
+| `--json` | JSON output |
+
 **What it creates:**
-- Project directory with your chosen name
-- Agent SDK boilerplate code
-- Configuration files (.bedrock_agentcore.yaml)
-- Dependencies setup (pyproject.toml or requirements.txt)
-- Virtual environment (unless --no-venv specified)
+```
+my-project/
+├── agentcore/
+│   ├── .env.local          # API keys (gitignored)
+│   ├── agentcore.json      # Resource specifications
+│   ├── aws-targets.json    # Deployment targets
+│   └── cdk/                # CDK infrastructure
+├── app/
+│   └── <AgentName>/        # Agent directory
+│       ├── main.py         # Agent entry point
+│       ├── pyproject.toml  # Python dependencies
+│       └── model/          # Model configuration
+```
+
+**Supported frameworks and default models:**
+
+| Framework | Notes |
+|-----------|-------|
+| Strands Agents | AWS-native, streaming support |
+| LangChain/LangGraph | Graph-based workflows |
+| Google ADK | Gemini models only |
+| OpenAI Agents | OpenAI models only |
+
+| Provider | API Key Required | Default Model |
+|----------|-----------------|---------------|
+| Amazon Bedrock | No (uses AWS credentials) | claude-sonnet-4-5-20250929-v1 |
+| Anthropic | Yes | claude-sonnet-4-5-20250929 |
+| Google Gemini | Yes | gemini-2.5-flash |
+| OpenAI | Yes | gpt-4o |
+
+### Path 2: Deploying an Existing Agent
+
+**If you already have an agent**, DO NOT use `agentcore create`. Instead:
+
+1. Use the `manage_agentcore_runtime` MCP tool to get deployment requirements
+2. Wrap your agent with `BedrockAgentCoreApp` and `@app.entrypoint` decorator
+3. Include `bedrock-agentcore` in your dependencies
+4. Add the agent to a project with `agentcore add agent --type byo`
+5. Use `agentcore deploy` to deploy
+
+**Adding an existing agent (BYO):**
+```bash
+agentcore add agent \
+  --name MyAgent \
+  --type byo \
+  --code-location ./my-agent \
+  --entrypoint main.py \
+  --language Python \
+  --framework Strands \
+  --model-provider Bedrock
+```
+
+**Key requirements for existing agents:**
+```python
+from bedrock_agentcore.runtime import BedrockAgentCoreApp
+from strands import Agent
+
+app = BedrockAgentCoreApp()
+
+@app.entrypoint
+def invoke(payload):
+    agent = Agent(system_prompt="You are a helpful assistant.")
+    prompt = payload.get("prompt", "Hello")
+    response = agent(prompt)
+    return {"response": str(response)}
+
+if __name__ == "__main__":
+    app.run()
+```
 
 ---
 
-### 2. Start Development Server
-Navigate into your project and run `agentcore dev` to start a local development server with hot reloading.
+## Development Workflow
 
-**Command:**
+### 1. Start Development Server
+
 ```bash
-cd <project-name>
+cd my-project
 agentcore dev
 ```
 
-**Options:**
-- `--port, -p`: Port for development server (default: 8080, auto-finds next available if taken)
-- `--env, -env`: Set environment variables (format: KEY=VALUE, can be used multiple times)
-
-**What it does:**
-- Auto-detects entrypoint from `.bedrock_agentcore.yaml` or uses default `src.main:app`
-- Starts uvicorn server with hot reloading using `uv run uvicorn`
-- Watches for file changes and automatically reloads
-- Makes your agent available at `http://localhost:<port>/invocations`
-- Binds to 0.0.0.0 (accessible from all network interfaces)
-
-**Examples:**
-```bash
-# Basic usage (uses port 8080 or next available)
-agentcore dev
-
-# With custom port
-agentcore dev --port 3000
-
-# With environment variables
-agentcore dev --env API_KEY=abc123 --env DEBUG=true
-
-# Multiple environment variables
-agentcore dev --env KEY1=value1 --env KEY2=value2
-```
-
-**Server Details:**
+- Auto-detects entrypoint from project configuration
+- Starts uvicorn server with hot reloading
 - Default URL: `http://localhost:8080/invocations`
-- Auto-detects entrypoint from `.bedrock_agentcore.yaml`
-- Falls back to `src.main:app` if no config found or on error
-- Uses `uv run uvicorn` (no separate uvicorn install needed)
-- Automatically sets `LOCAL_DEV=1` environment variable
-
-**Stopping the server:**
-Press `Ctrl+C` to stop the development server.
-
----
-
-### 3. Test Your Agent Locally
-While the dev server is running, use `agentcore invoke --dev` to test your agent.
-
-**Command:**
-```bash
-agentcore invoke --dev '{"prompt": "Hello"}'
-```
+- Auto-finds next available port if 8080 is taken
 
 **Options:**
-- `--dev, -d`: Send request to local development server (required for local testing)
-- `--port`: Port for local development server (default: 8080)
-- `--local, -l`: Send request to a running local container
-- `--session-id, -s`: Session ID for conversation continuity
-- `--bearer-token, -bt`: Bearer token for OAuth authentication
-- `--user-id, -u`: User ID for authorization flows
-- `--headers`: Custom headers (format: 'Header1:value,Header2:value2')
-- `--agent, -a`: Agent name (if multiple agents configured)
-
-**Payload Format:**
-- JSON string: `'{"prompt": "your message"}'`
-- Plain text: `'your message'` (automatically wrapped in `{"prompt": "your message"}`)
-
-**What it does:**
-- Sends HTTP POST request to `http://localhost:<port>/invocations`
-- Returns the agent's response in JSON format
-- Shows helpful error panel if dev server isn't running
-
-**Examples:**
 ```bash
-# JSON payload (default port 8080)
-agentcore invoke --dev '{"prompt": "What is AWS?"}'
+agentcore dev --agent MyAgent --port 3000    # Specific agent, custom port
+agentcore dev --logs                          # Non-interactive stdout logging
+agentcore dev --invoke "Hello" --stream       # Direct invoke with streaming
+```
 
-# Plain text (auto-wrapped)
-agentcore invoke --dev 'Hello, how are you?'
+**`agentcore dev` flags:**
 
-# Custom port
-agentcore invoke --dev --port 3000 '{"prompt": "Hello"}'
+| Flag | Description |
+|------|-------------|
+| `-p, --port <port>` | Port (default: 8080) |
+| `-a, --agent <name>` | Agent to run |
+| `-i, --invoke <prompt>` | Invoke running server |
+| `-s, --stream` | Stream response (with `--invoke`) |
+| `-l, --logs` | Non-interactive stdout logging |
 
-# Complex JSON
-agentcore invoke --dev '{"prompt": "Analyze this", "context": "additional data"}'
+### 2. Test Locally
+
+While the dev server is running, invoke it directly:
+
+```bash
+# Invoke from within the dev command
+agentcore dev --invoke "What is AWS?" --stream
+
+# Or use the invoke command against a running dev server
+agentcore invoke "Hello, how are you?"
 
 # With session ID for conversation continuity
-agentcore invoke --dev --session-id abc123 '{"prompt": "Continue our chat"}'
+agentcore invoke --session-id abc123 "Continue our chat"
+
+# Start a fresh session
+agentcore invoke --new-session "Start over"
+
+# Stream response
+agentcore invoke "Tell me a story" --stream
 ```
 
-**Expected Response:**
-```
-✓ Response from dev server:
-{
-  "response": "Agent's response here..."
-}
+**`agentcore invoke` flags:**
+
+| Flag | Description |
+|------|-------------|
+| `--prompt <text>` | Prompt text |
+| `--agent <name>` | Specific agent |
+| `--session-id <id>` | Continue specific session |
+| `--new-session` | Start fresh session |
+| `--stream` | Stream response |
+| `--json` | JSON output |
+
+### 3. Add Resources
+
+Use `agentcore add` to add resources to your project:
+
+```bash
+agentcore add    # Interactive wizard — choose from agent, memory, identity, gateway, gateway-target
 ```
 
-**Error Handling:**
-If dev server is not running, you'll see:
+**Add memory:**
+```bash
+agentcore add memory \
+  --name SharedMemory \
+  --strategies SEMANTIC,SUMMARIZATION \
+  --expiry 30
 ```
-⚠️ Development Server Not Found
 
-No development server found on http://localhost:8080
-
-Get Started:
-   agentcore create myproject
-   cd myproject
-   agentcore dev
-   agentcore invoke --dev "Hello"
+**Add identity (API key):**
+```bash
+agentcore add identity --name OpenAI --api-key sk-...
 ```
+
+**Add identity (OAuth):**
+```bash
+agentcore add identity \
+  --name MyOAuthProvider \
+  --type oauth \
+  --discovery-url https://idp.example.com/.well-known/openid-configuration \
+  --client-id my-client-id \
+  --client-secret my-client-secret \
+  --scopes read,write
+```
+
+**Add gateway:**
+```bash
+agentcore add gateway --name MyGateway
+```
+
+**Add gateway target:**
+```bash
+agentcore add gateway-target \
+  --name WeatherTools \
+  --type mcp-server \
+  --endpoint https://mcp.example.com/mcp \
+  --gateway MyGateway
+```
+
+This modifies `agentcore/agentcore.json` with the resource specifications. Run `agentcore deploy` after adding resources to provision them in AWS.
+
+### 4. Deploy to AWS
+
+```bash
+agentcore deploy
+agentcore deploy -y --progress        # Auto-confirm with real-time progress
+agentcore deploy -v --json            # Verbose JSON output
+```
+
+**`agentcore deploy` flags:**
+
+| Flag | Description |
+|------|-------------|
+| `-y, --yes` | Auto-confirm prompts |
+| `--progress` | Real-time progress |
+| `-v, --verbose` | Resource-level events |
+| `--json` | JSON output |
+
+This command:
+- Builds your agent using AWS CodeBuild (default CodeZip, no Docker required locally)
+- Creates necessary AWS resources (IAM roles, etc.)
+- Deploys your agent to AgentCore Runtime
+- Configures CloudWatch logging
+- Provisions any added resources (memory, identity, gateway, targets)
+
+### 5. Check Status
+
+```bash
+agentcore status
+agentcore status --agent MyAgent
+```
+
+### 6. Test Deployed Agent
+
+```bash
+agentcore invoke "Tell me a joke"
+agentcore invoke --agent MyAgent --stream "Hello"
+```
+
+### 7. Remove Resources / Clean Up
+
+```bash
+# Remove specific resources
+agentcore remove agent --name MyAgent --force
+agentcore remove memory --name SharedMemory
+agentcore remove identity --name OpenAI
+agentcore remove gateway --name MyGateway
+agentcore remove gateway-target --name WeatherTools
+
+# Remove everything
+agentcore remove all --force
+
+# Preview what would be removed
+agentcore remove all --dry-run
+```
+
+---
+
+## CLI Command Reference
+
+### Project Lifecycle
+
+| Command | Description |
+|---------|-------------|
+| `agentcore create` | Create a new AgentCore project |
+| `agentcore dev` | Start local development server |
+| `agentcore deploy` | Deploy infrastructure to AWS |
+| `agentcore invoke` | Invoke local or deployed agents |
+| `agentcore status` | Check deployment status |
+| `agentcore validate` | Validate configuration files |
+| `agentcore package` | Package agent artifacts without deploying |
+| `agentcore update` | Check for CLI updates |
+
+### Resource Management
+
+| Command | Description |
+|---------|-------------|
+| `agentcore add agent` | Add an agent to the project |
+| `agentcore add memory` | Add a memory resource |
+| `agentcore add identity` | Add a credential (API key or OAuth) |
+| `agentcore add gateway` | Add a gateway |
+| `agentcore add gateway-target` | Add a gateway target |
+| `agentcore remove <type> --name <name>` | Remove a resource |
+| `agentcore remove all --force` | Remove all resources |
+
+> Run `agentcore deploy` after `add` or `remove` to update resources in AWS.
+
+### Configuration Files
+
+| File | Description |
+|------|-------------|
+| `agentcore/agentcore.json` | Agent specs, memory, identity, remote tools |
+| `agentcore/aws-targets.json` | Deployment targets (account, region) |
+| `agentcore/.env.local` | API keys (gitignored) |
+| `agentcore/cdk/` | CDK infrastructure |
 
 ---
 
 ## Development Best Practices
 
 ### Testing Changes
-**CRITICAL:** After every code change, you MUST test locally using `agentcore invoke --dev` to verify:
-- The change works as intended
-- No errors are introduced
-- The agent responds correctly
+After every code change, test locally:
+- The dev server auto-reloads on file save
+- Use `agentcore dev --invoke "test message" --stream` to verify
 
 ### Typical Development Loop
 1. Make code changes to your agent
 2. Save the file (dev server auto-reloads)
-3. Run `agentcore invoke --dev '{"prompt": "test message"}'`
+3. Run `agentcore dev --invoke "test message" --stream`
 4. Verify the response
 5. Repeat until satisfied
 
-### Troubleshooting
+### CI/CD Pipeline
+```bash
+agentcore validate
+agentcore deploy -y --json
+```
+
+### Scripted Project Setup
+```bash
+agentcore create --name MyProject --defaults
+cd MyProject
+agentcore add memory --name SharedMemory --strategies SEMANTIC
+agentcore deploy -y
+```
+
+---
+
+## Troubleshooting
 
 **Dev server won't start:**
-- Verify entrypoint file exists (default: `src/main.py`)
+- Verify entrypoint file exists (default: `app/<AgentName>/main.py`)
 - Check for syntax errors in your code
-- Ensure dependencies are installed: `uv pip install -e .`
-- Check if `.bedrock_agentcore.yaml` exists and has valid entrypoint
-- Note: uvicorn is run via `uv run uvicorn`, no separate install needed
+- Ensure dependencies are installed
 
 **Invoke fails:**
 - Ensure dev server is running
 - Check the server URL (default: `http://localhost:8080`)
 - Verify payload format is valid JSON
 
+**Deployment fails:**
+- Verify AWS credentials: `aws sts get-caller-identity`
+- Check you have required IAM permissions
+- Ensure model access is enabled in Bedrock console
+- Check CodeBuild logs in AWS console
+
 **Port conflicts:**
-- Dev server automatically finds next available port if 8080 is taken
+- Dev server automatically finds next available port
 - Check console output for actual port being used
-
----
-
-## Deploying to AgentCore Runtime
-
-### For Existing Agents (NOT created with agentcore create)
-**CRITICAL:** Use the `manage_agentcore_runtime` MCP tool to get complete deployment requirements.
-
-Quick summary:
-1. **Wrap your agent code** with BedrockAgentCoreApp pattern
-2. **Update requirements.txt** to include `bedrock-agentcore`
-3. **Configure:** `agentcore configure --entrypoint your_agent.py --non-interactive`
-4. **Deploy:** `agentcore launch`
-5. **Test:** `agentcore invoke '{"prompt": "Hello"}'`
-
-### For New Projects (created with agentcore create)
-Once local development is complete:
-1. **Configure for deployment:** `agentcore configure --entrypoint your_agent.py`
-2. **Deploy to cloud:** `agentcore launch`
-3. **Check status:** `agentcore status`
-4. **Invoke in cloud:** `agentcore invoke '{"prompt": "Hello"}'`
-5. **Stop session:** `agentcore stop-session` (to free resources)
-6. **Destroy resources:** `agentcore destroy` (when done, use `--dry-run` first)
 
 ---
 
 ## Quick Reference
 
-### For Existing Agents
 ```bash
-# Get deployment requirements (use MCP tool: manage_agentcore_runtime)
-# Then configure and deploy:
-agentcore configure --entrypoint agent.py --non-interactive
-agentcore launch
-agentcore invoke '{"prompt": "Hello"}'
-```
+# Install CLI
+npm install -g @aws/agentcore
 
-### For New Projects
-```bash
-# Create new project (non-interactive for AI assistants)
-agentcore create --non-interactive --project-name MyAgent --template basic --agent-framework Strands --model-provider Bedrock
-
-# Create new project (interactive for human users)
+# Create project (interactive wizard)
 agentcore create
+cd my-project
 
-# Navigate to project
-cd <project-name>
+# Create project (non-interactive with defaults)
+agentcore create --name MyProject --defaults
 
-# Start dev server (in one terminal)
+# Start dev server
 agentcore dev
 
-# Test locally (in another terminal)
-agentcore invoke --dev '{"prompt": "test"}'
+# Test locally
+agentcore dev --invoke "Hello" --stream
 
-# Configure for deployment
-agentcore configure --entrypoint src/main.py
+# Add resources
+agentcore add memory --name MyMemory --strategies SEMANTIC
+agentcore add gateway --name MyGateway
+agentcore add identity --name OpenAI --api-key sk-...
 
 # Deploy to AWS
-agentcore launch
+agentcore deploy -y
 
-# Check deployment status
+# Check status
 agentcore status
 
-# Invoke deployed agent
-agentcore invoke '{"prompt": "Hello"}'
+# Test deployed agent
+agentcore invoke "Hello"
 
-# Stop active session
-agentcore stop-session
-
-# Preview what would be destroyed
-agentcore destroy --dry-run
-
-# Destroy all resources
-agentcore destroy
-
-# Stop dev server
-# Press Ctrl+C in the dev server terminal
+# Clean up
+agentcore remove all --force
 ```
